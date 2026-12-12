@@ -20,10 +20,13 @@ func bootstrapKeyspace(nodes []string, keyspace string, replication_factor int) 
 	}
 	defer boot.Close()
 
-	err = boot.Query( // explicit Query, because DDL isn't supported by gocqlx
+	// explicit Query, because DDL isn't supported by gocqlx. Identifiers can't be
+	// bound as parameters, so the statement is formatted (Query's extra args are
+	// bind values, not Sprintf args).
+	err = boot.Query(fmt.Sprintf(
 		`CREATE KEYSPACE IF NOT EXISTS %s WITH REPLICATION = 
 		{'class':'SimpleStrategy','replication_factor':%d}`,
-		keyspace, replication_factor).Exec()
+		keyspace, replication_factor)).Exec()
 	if err != nil {
 		slog.Error(fmt.Sprintf("[Bootstraping] Failed to create keyspace: %s", keyspace), "error", err)
 		return err
