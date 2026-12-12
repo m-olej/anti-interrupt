@@ -31,29 +31,48 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestNextTurn(t *testing.T) {
-	now := time.UnixMicro(10_000_000)
-	head := func(status domain.ClaimStatus, ageMicros int64) domain.Claim {
-		return domain.Claim{TurnSeq: 7, ClaimTS: now.UnixMicro() - ageMicros, Status: status}
+	head := func(status domain.ClaimStatus) domain.Claim {
+		return domain.Claim{TurnSeq: 7, Status: status}
 	}
 	cases := []struct {
 		name     string
 		st       TurnState
+		v        TurnVerdict
 		wantTurn int
 		wantOpen bool
 	}{
-		{"empty room", TurnState{}, 1, true},
-		{"released", TurnState{Exists: true, Head: head(domain.ClaimReleased, 0)}, 8, true},
-		{"released with leftover heartbeat", TurnState{Exists: true, Head: head(domain.ClaimReleased, 0), HeartbeatLive: true}, 8, true},
-		{"speaking, heartbeat live", TurnState{Exists: true, Head: head(domain.ClaimSpeaking, 10_000_000), HeartbeatLive: true}, 7, false},
-		{"fresh claim, no heartbeat yet", TurnState{Exists: true, Head: head(domain.ClaimClaiming, 100_000)}, 7, false},
-		{"stale: no heartbeat past 2s", TurnState{Exists: true, Head: head(domain.ClaimSpeaking, 2_500_000)}, 8, true},
-		{"future-skewed claim is not stale", TurnState{Exists: true, Head: head(domain.ClaimSpeaking, -60_000_000)}, 7, false},
+		{"empty room", TurnState{}, TurnOpen, 1, true},
+		{"open", TurnState{Exists: true, Head: head(domain.ClaimReleased)}, TurnOpen, 8, true},
+		{"held", TurnState{Exists: true, Head: head(domain.ClaimSpeaking), HeartbeatLive: true}, TurnHeld, 7, false},
+		{"pending", TurnState{Exists: true, Head: head(domain.ClaimClaiming)}, TurnPending, 7, false},
+		{"stale", TurnState{Exists: true, Head: head(domain.ClaimSpeaking)}, TurnStale, 8, true},
 	}
 	for _, tc := range cases {
-		turn, open := NextTurn(tc.st, now, 2*time.Second)
+		turn, open := NextTurn(tc.st, tc.v)
 		if turn != tc.wantTurn || open != tc.wantOpen {
 			t.Errorf("%s: got (%d,%v) want (%d,%v)", tc.name, turn, open, tc.wantTurn, tc.wantOpen)
 		}
+	}
+}
+
+// The grace window is measured from this process's first sight of the turn, not
+// from claim_ts, so a claim written 60 s in the future does not hold the floor
+// longer (A3).
+func TestFutureSkewedClaimGoesStaleOnTime(t *testing.T) {
+	s := newFakeStore()
+	clk := &fixedClock{t: 1_000_000}
+	a := newTestArbiter(s, clk)
+	ctx := context.Background()
+	if _, err := a.Acquire(ctx, Request{RoomID: room, UserID: "ghost", ClaimTS: 61_000_000}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Acquire(ctx, Request{RoomID: room, UserID: "bob"}); !errors.Is(err, ErrFloorBusy) {
+		t.Fatalf("want busy inside the grace window, got %v", err)
+	}
+	clk.set(3_100_000)
+	out, err := a.Acquire(ctx, Request{RoomID: room, UserID: "bob"})
+	if err != nil || out.TurnSeq != 2 || out.Status != domain.ClaimSpeaking {
+		t.Fatalf("want bob to win turn 2 after the grace window, got %+v, %v", out, err)
 	}
 }
 
@@ -186,13 +205,18 @@ func TestStaleTurnAllowsNextTurn(t *testing.T) {
 	if _, err := a.Acquire(ctx, Request{RoomID: room, UserID: "ghost"}); err != nil {
 		t.Fatal(err)
 	}
-	// ghost never heartbeats. Within 2 s the turn is still protected...
+	// ghost never heartbeats. bob first sees the turn without a heartbeat at
+	// 2.5 s; for the next 2 s (bob's own grace window) the turn is protected...
 	clk.set(2_500_000)
 	if _, err := a.Acquire(ctx, Request{RoomID: room, UserID: "bob"}); !errors.Is(err, ErrFloorBusy) {
 		t.Fatalf("want busy before staleness, got %v", err)
 	}
+	clk.set(4_000_000)
+	if _, err := a.Acquire(ctx, Request{RoomID: room, UserID: "bob"}); !errors.Is(err, ErrFloorBusy) {
+		t.Fatalf("want busy inside the grace window, got %v", err)
+	}
 	// ...after that, the next turn proceeds.
-	clk.set(3_500_000)
+	clk.set(4_600_000)
 	out, err := a.Acquire(ctx, Request{RoomID: room, UserID: "bob"})
 	if err != nil {
 		t.Fatal(err)

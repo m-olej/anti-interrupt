@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"anti-interrupt/internal/domain"
@@ -26,9 +27,13 @@ var (
 
 // Config holds the protocol parameters. Zero values take the defaults.
 type Config struct {
-	Window         time.Duration // stabilization window Δt; default 25 ms
-	TopK           int           // claims read back per turn; default 16
-	StaleAfter     time.Duration // claim age after which a turn with no heartbeat is stale; default 2 s
+	Window time.Duration // stabilization window Δt; default 25 ms
+	TopK   int           // claims read back per turn; default 16
+	// StaleAfter is the grace window for a held turn with no live heartbeat. It is
+	// measured on this process's monotonic clock from the first time it saw the turn
+	// without a heartbeat (StaleWatch), never from claim_ts, so client clock skew
+	// cannot shorten or stretch it (A3). Default 2 s, the heartbeat TTL.
+	StaleAfter     time.Duration
 	InsertAttempts int           // claim insert attempts, re-reading before each retry; default 2
 	CleanupTimeout time.Duration // budget for the release written after cancellation; default 1 s
 }
@@ -52,7 +57,7 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Clock supplies the wall-clock time used for claim_ts and staleness. It is where
+// Clock supplies the time used for claim_ts and for the stale grace window. It is where
 // the --clock-offset chaos hook plugs in.
 type Clock interface{ Now() time.Time }
 
@@ -98,6 +103,9 @@ type Arbiter struct {
 	clock Clock
 	// wait blocks for d or until ctx is done; replaced in tests.
 	wait func(ctx context.Context, d time.Duration) error
+
+	watchMu sync.Mutex  // StaleWatch is not safe for concurrent use
+	watch   *StaleWatch // grace-window bookkeeping shared by every caller of this Arbiter
 }
 
 // New builds an Arbiter. A nil clock uses the system clock.
@@ -105,7 +113,11 @@ func New(store Store, cfg Config, clock Clock) *Arbiter {
 	if clock == nil {
 		clock = OffsetClock{}
 	}
-	return &Arbiter{store: store, cfg: cfg.withDefaults(), clock: clock, wait: sleepCtx}
+	cfg = cfg.withDefaults()
+	return &Arbiter{
+		store: store, cfg: cfg, clock: clock, wait: sleepCtx,
+		watch: NewStaleWatch(cfg.StaleAfter, clock),
+	}
 }
 
 // Config returns the effective configuration, for recording in run metadata.
@@ -122,26 +134,28 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// NextTurn decides which turn a contender may claim given the latest turn.
-// open is false when the latest turn is still held (live heartbeat) or was claimed
-// less than staleAfter ago and is neither released nor heartbeating yet.
-func NextTurn(st TurnState, now time.Time, staleAfter time.Duration) (turn int, open bool) {
+// NextTurn decides which turn a contender may claim given the latest turn and the
+// StaleWatch verdict on it. open is false while that turn is held or still inside
+// its grace window.
+func NextTurn(st TurnState, v TurnVerdict) (turn int, open bool) {
 	if !st.Exists {
 		return 1, true
 	}
-	n := st.Head.TurnSeq
-	switch {
-	case st.Head.Status == domain.ClaimReleased:
-		return n + 1, true
-	case st.HeartbeatLive:
-		return n, false
-	case now.Sub(time.UnixMicro(st.Head.ClaimTS)) > staleAfter:
-		// The winner never started (or stopped) heartbeating: stale, move on.
-		// A future-skewed head claim_ts delays this until its time passes (A3 limit).
-		return n + 1, true
-	default:
-		return n, false
+	if v.MayClaimNext() {
+		return st.Head.TurnSeq + 1, true
 	}
+	return st.Head.TurnSeq, false
+}
+
+// verdict classifies the room's latest turn with the shared StaleWatch.
+func (a *Arbiter) verdict(roomID string, st TurnState) TurnVerdict {
+	if !st.Exists {
+		return TurnOpen
+	}
+	a.watchMu.Lock()
+	defer a.watchMu.Unlock()
+	a.watch.Forget(roomID, st.Head.TurnSeq)
+	return a.watch.Evaluate(roomID, st.Head.TurnSeq, st.Head.Status, st.HeartbeatLive)
 }
 
 // Acquire contests the next open turn in the room.
@@ -171,7 +185,7 @@ func (a *Arbiter) Acquire(ctx context.Context, req Request) (Outcome, error) {
 	if err != nil {
 		return a.finish(out, start, start), fmt.Errorf("arbiter: read latest turn: %w", err)
 	}
-	turn, open := NextTurn(st, a.clock.Now(), a.cfg.StaleAfter)
+	turn, open := NextTurn(st, a.verdict(req.RoomID, st))
 	out.TurnSeq = turn
 	if !open {
 		out.Holder = st.Head

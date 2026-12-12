@@ -48,8 +48,15 @@ var HeartbeatLiveStmt, HeartbeatLiveNames = qb.Select("floor_heartbeats").
 	Limit(1).
 	ToCql()
 
+// INSERT INTO floor_heartbeats (room_id,turn_seq,user_id,seen_at) VALUES (?,?,?,?) USING TTL ?
+// There is intentionally no delete statement for this table: rows leave by TTL only.
+var HeartbeatInsertStmt, HeartbeatInsertNames = qb.Insert("floor_heartbeats").
+	Columns("room_id", "turn_seq", "user_id", "seen_at").
+	TTLNamed("_ttl").
+	ToCql()
+
 // FloorStatements lists every floor-control statement, for the static no-LWT /
 // no-DELETE / no-ALLOW FILTERING check.
 var FloorStatements = []string{
-	InsertClaimStmt, LatestClaimStmt, TurnClaimsStmt, UpdateClaimStatusStmt, HeartbeatLiveStmt,
+	InsertClaimStmt, LatestClaimStmt, TurnClaimsStmt, UpdateClaimStatusStmt, HeartbeatLiveStmt, HeartbeatInsertStmt,
 }

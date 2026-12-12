@@ -25,6 +25,7 @@ func TestFloorStatementsShape(t *testing.T) {
 		TurnClaimsStmt:        "SELECT room_id,turn_seq,priority_tier,claim_ts,user_id,claim_status FROM floor_claims WHERE room_id=? AND turn_seq=? LIMIT ? ",
 		UpdateClaimStatusStmt: "UPDATE floor_claims SET claim_status=? WHERE room_id=? AND turn_seq=? AND priority_tier=? AND claim_ts=? AND user_id=? ",
 		HeartbeatLiveStmt:     "SELECT user_id FROM floor_heartbeats WHERE room_id=? AND turn_seq=? LIMIT 1 ",
+		HeartbeatInsertStmt:   "INSERT INTO floor_heartbeats (room_id,turn_seq,user_id,seen_at) VALUES (?,?,?,?) USING TTL ? ",
 	}
 	for got, want := range cases {
 		if got != want {
