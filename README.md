@@ -91,16 +91,29 @@ root/
 
 ```sh
 docker compose up -d --wait
-./anti-interrupt migrate --nodes 127.0.0.1:9042      # once; Ctrl-C after "Migrations completed"
+./anti-interrupt migrate --nodes 127.0.0.1:9042      # once; exits when the migrations are applied
 ./anti-interrupt agent --nodes 127.0.0.1:9042 --rooms 4 --users-per-room 10 --freq 100 --duration 15 --mode random
 ```
 
 Modes: `random`, `races`, `fairness`, `skew` (default ±60 s offset), `collision`, `scale`, `failure`
-(the last two use the baseline workload; the fault is applied externally). `timeout` and `audit`
-are rejected until their chaos hook / auditor exist.
+(the last two use the baseline workload; the fault is applied externally). `timeout` is rejected
+until its chaos hook exists; `audit` is a separate command (below).
 
 The JSON summary (telemetry generated/acked/dropped, claim wins/losses, latency percentiles, ledger
 and counter totals, the one-winner-per-turn check) goes to stdout and to
 `<data-dir>/<run_id>/summary.json` (`--data-dir ./runs` by default). Room and user ids are prefixed
 with the run id, so every run starts at turn 1. Pass a single `--nodes` contact point: the driver
 needs all contact points on the same port and discovers the other nodes itself.
+
+# **Audit a run**
+
+```sh
+./anti-interrupt audit --nodes 127.0.0.1:9042 --summary runs/<run_id>/summary.json
+```
+
+Scans the whole `audio_telemetry` ring with deduplication and compares the run's rooms with the
+summary (A6), checks one winner per turn in `floor_claims` (A2), compares `room_call_counters`
+with `completed_speech_turns` (A5) and, when `room_active_state*` rows exist, checks torn rows
+(A4). The JSON report goes to stdout and next to the summary as `audit.json`; a non-zero exit
+means an oracle failed. Expired telemetry leaves tombstones that make scan pages slow; raise
+`--page-timeout` if a scan stops as `cancelled`.

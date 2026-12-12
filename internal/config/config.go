@@ -144,7 +144,7 @@ func (srv AgentConfig) Validate() error {
 // chaos hook (US-018) and the auditor (US-050) respectively.
 var unsupportedModes = map[string]string{
 	"timeout": "needs injected write timeouts (US-018), not implemented yet",
-	"audit":   "needs the token-range auditor (US-050), not implemented yet",
+	"audit":   "the audit is a separate step: run any mode, then `anti-interrupt audit --summary runs/<run_id>/summary.json`",
 }
 
 // Validate checks every field and reports all problems together.
