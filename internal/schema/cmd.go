@@ -78,8 +78,6 @@ func Run(ctx context.Context, cfg config.CassandraConfig) error {
 
 	}
 
-    <-ctx.Done()
-
-    log.Info("shutting down")
-    return nil
+	log.Info("Migrations done")
+	return ctx.Err()
 }

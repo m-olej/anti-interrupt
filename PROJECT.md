@@ -505,6 +505,19 @@ become a blob without changing the access pattern.
 7. If the winner does not start heartbeats within 2 s, the turn is considered stale and a later
    contender may proceed.
 
+Implementation rules (`internal/arbiter`):
+- A contender reads the room's latest turn first. It claims turn N+1 only when turn N is open
+  (`RELEASED`, or absent) or stale; while turn N is held or still inside its grace window it backs
+  off (`busy`) and writes nothing. It never joins a turn someone else is already claiming, so only
+  contenders whose latest-turn reads overlap race for the same turn.
+- The winner is index 0 of the QUORUM read-back after Δt (default 25 ms). Status changes
+  (`SPEAKING`, `QUEUED`, `RELEASED`) are upserts of the contender's own row, so a decided turn never
+  gains rows from a status write. A contender canceled during Δt marks its own row `RELEASED`.
+- Staleness is measured on the observer's **local monotonic clock** from the first read that saw
+  the turn held without a live heartbeat (`StaleWatch`), never from `claim_ts`, so client skew can
+  neither shorten nor stretch the 2 s grace window. A process that has just started waits the full
+  window before taking over a dead turn.
+
 ### 6.3 Heartbeats, release, and staleness
 
 - Winner writes `floor_heartbeats (room_id, turn_seq, user_id, seen_at)` every 500 ms with TTL 2 s.
@@ -515,8 +528,9 @@ become a blob without changing the access pattern.
 ### 6.4 Priority and fairness
 
 - `priority_tier` is computed from cumulative speaking time: `1` moderator, `2` participants below
-  the fairness target, `3` otherwise. The exact rule must be deterministic and documented in the
-  fairness scenario.
+  the fairness target, `3` otherwise. Implemented rule (`arbiter.Tier`): moderator (user 0 of each
+  room, `fairness` mode only) → 1; acknowledged ledger speaking time below the room mean → 2;
+  otherwise 3. No starvation guard yet.
 - Ordering within a turn: tier ascending, then `claim_ts` ascending, then `user_id` ascending.
 - Fairness is evaluated over completed turns, not frames.
 - The analysis reports starvation (max wait), tier distribution, and speaking-time variance.

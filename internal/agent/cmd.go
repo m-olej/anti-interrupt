@@ -16,6 +16,7 @@ func NewCommand() *cobra.Command {
         Use:   "agent",
         Short: "Client application (oneshot or http server)",
         RunE: func(cmd *cobra.Command, _ []string) error {
+            agentCfg.OneShot = runCfg
             return Run(cmd.Context(), agentCfg, cassCfg)
         },
     }
@@ -28,6 +29,14 @@ func NewCommand() *cobra.Command {
 		"Cassandra cluster node address:port pair (repeatable)",
 		)
 	if err := cmd.MarkFlagRequired("nodes"); err != nil { panic(err) }
+	cmd.Flags().StringVar(
+		&cassCfg.Keyspace, "keyspace", "anti_interrupt",
+		"Cassandra keyspace of the project",
+		)
+	cmd.Flags().IntVar(
+		&cassCfg.Replication_factor, "rf", 3,
+		"Replication factor (only used by migrate; accepted here for config parity)",
+		)
 
 
 	// Agent server configuration
@@ -50,7 +59,13 @@ func NewCommand() *cobra.Command {
 	// One-shot configuration (additional)
 	cmd.Flags().IntVar(&runCfg.ClockOffset, "offset", 0, "Maximum clock offset between clients (in milliseconds)")
 	cmd.Flags().Int64Var(&runCfg.Seed, "seed", 0, "Pseudorandom sequence seed (0 for runtime generation)")
-	cmd.Flags().StringVar(&runCfg.TelemetryCl, "telemetry_concistency", gocql.One.String(), "Telemetry consistency level")	
+	cmd.Flags().StringVar(&runCfg.TelemetryCl, "telemetry_concistency", gocql.One.String(), "Telemetry consistency level (ONE or QUORUM)")
+	cmd.Flags().StringVar(&runCfg.RunId, "run-id", "", "Run id (UUID); generated when empty")
+	cmd.Flags().StringVar(&runCfg.ClientId, "client-id", "", "Client id; defaults to the hostname")
+	cmd.Flags().IntVar(&runCfg.DelayMs, "delay-ms", 25, "Claim stabilization window in milliseconds")
+	cmd.Flags().IntVar(&runCfg.BatchFrames, "batch-frames", 10, "Telemetry frames per batch (flush on size)")
+	cmd.Flags().IntVar(&runCfg.BatchMs, "batch-ms", 25, "Telemetry batch max wait in milliseconds (flush on time)")
+	cmd.Flags().StringVar(&runCfg.DataDir, "data-dir", "./runs", "Directory for local run artifacts (empty disables)")
 
     return cmd
 }

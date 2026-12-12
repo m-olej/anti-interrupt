@@ -10,6 +10,7 @@ import (
     "github.com/spf13/cobra"
 
     "anti-interrupt/internal/agent"
+    "anti-interrupt/internal/audit"
     "anti-interrupt/internal/schema"
     "anti-interrupt/internal/tui"
 )
@@ -32,6 +33,7 @@ func main() {
         schema.NewCommand(), 	// Migrations
 		agent.NewCommand(),		// Client: one-shot & agent
         tui.NewCommand(),		// TUI
+        audit.NewCommand(),		// Post-run audit
     )
 
     if err := root.ExecuteContext(ctx); err != nil {
