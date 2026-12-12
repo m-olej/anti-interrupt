@@ -84,3 +84,23 @@ root/
 - `docker compose up -d --wait`: deploys cassandra container cluster, --wait signals to exit the command only after the last container has joined the cluster
 - `make cqlsh`: connect to cassandra cluster
 - `make connect`: connect to app keyspace
+
+# **One-shot run**
+
+`agent` without `--host` runs one participant run and exits:
+
+```sh
+docker compose up -d --wait
+./anti-interrupt migrate --nodes 127.0.0.1:9042      # once; Ctrl-C after "Migrations completed"
+./anti-interrupt agent --nodes 127.0.0.1:9042 --rooms 4 --users-per-room 10 --freq 100 --duration 15 --mode random
+```
+
+Modes: `random`, `races`, `fairness`, `skew` (default ±60 s offset), `collision`, `scale`, `failure`
+(the last two use the baseline workload; the fault is applied externally). `timeout` and `audit`
+are rejected until their chaos hook / auditor exist.
+
+The JSON summary (telemetry generated/acked/dropped, claim wins/losses, latency percentiles, ledger
+and counter totals, the one-winner-per-turn check) goes to stdout and to
+`<data-dir>/<run_id>/summary.json` (`--data-dir ./runs` by default). Room and user ids are prefixed
+with the run id, so every run starts at turn 1. Pass a single `--nodes` contact point: the driver
+needs all contact points on the same port and discovers the other nodes itself.

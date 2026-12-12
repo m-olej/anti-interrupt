@@ -15,7 +15,7 @@ import (
 )
 
 func Run(ctx context.Context, agentCfg config.AgentConfig, cassCfg config.CassandraConfig) error {
-	log := slog.With("service", "backend")
+	log := slog.With("service", "agent")
 
 	err := agentCfg.Validate(); if err != nil { return fmt.Errorf("Agent config validation failed: %w", err) }
 	err = cassCfg.Validate(); if err != nil { return fmt.Errorf("Cassandra config validation failed: %w", err) }
@@ -67,7 +67,7 @@ func Run(ctx context.Context, agentCfg config.AgentConfig, cassCfg config.Cassan
 		log.Info("Agent stopped")
 
 	case config.ONESHOT:
-
+		return runOneShot(ctx, log, agentCfg.OneShot, cassCfg)
 	}
 
     return nil

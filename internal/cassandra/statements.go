@@ -60,3 +60,15 @@ var HeartbeatInsertStmt, HeartbeatInsertNames = qb.Insert("floor_heartbeats").
 var FloorStatements = []string{
 	InsertClaimStmt, LatestClaimStmt, TurnClaimsStmt, UpdateClaimStatusStmt, HeartbeatLiveStmt, HeartbeatInsertStmt,
 }
+
+// ---- Health check and A5 accounting (completed_speech_turns, room_call_counters) ----
+
+// HealthCheckCQL is a trivial read that every node answers.
+const HealthCheckCQL = `SELECT release_version FROM system.local`
+
+// InsertCompletedTurnCQL writes one exact ledger row; turn_id makes it idempotent.
+const InsertCompletedTurnCQL = `INSERT INTO completed_speech_turns (room_id, user_id, turn_id, duration_ms) VALUES (?, ?, ?, ?)`
+
+// AddCountersCQL increments the best-effort live counters. Counter updates are
+// not idempotent: never retry them.
+const AddCountersCQL = `UPDATE room_call_counters SET speech_frames_count = speech_frames_count + ?, interruption_attempts = interruption_attempts + ?, muted_by_arbiter_count = muted_by_arbiter_count + ? WHERE room_id = ? AND user_id = ?`

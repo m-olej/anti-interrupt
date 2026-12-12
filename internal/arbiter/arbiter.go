@@ -83,6 +83,10 @@ type Outcome struct {
 	Claim    domain.Claim       // our own row, when one was written
 	Position int                // 0 = winner, n = n-th in queue, -1 = unknown
 	Holder   domain.Claim       // index 0 of the turn: the winner, or the current holder when busy
+	// StaleTakeover is set when the previous turn was neither released nor
+	// heartbeating and its grace window had run out, so this attempt moved on
+	// to the next turn (A3 evidence).
+	StaleTakeover bool
 	// Contenders is how many claims the read-back returned (capped at TopK).
 	Contenders int
 	Window     time.Duration // Δt actually configured for this attempt
@@ -185,8 +189,10 @@ func (a *Arbiter) Acquire(ctx context.Context, req Request) (Outcome, error) {
 	if err != nil {
 		return a.finish(out, start, start), fmt.Errorf("arbiter: read latest turn: %w", err)
 	}
-	turn, open := NextTurn(st, a.verdict(req.RoomID, st))
+	v := a.verdict(req.RoomID, st)
+	turn, open := NextTurn(st, v)
 	out.TurnSeq = turn
+	out.StaleTakeover = open && v == TurnStale
 	if !open {
 		out.Holder = st.Head
 		return a.finish(out, start, start), ErrFloorBusy

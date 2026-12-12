@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -59,6 +60,10 @@ type RunConfig struct {
 	ClockOffset int	// in milliseconds
 	Seed int64
 	TelemetryCl string
+	DelayMs int		// claim stabilization window (PROJECT.md §6.2)
+	BatchFrames int	// telemetry batch size
+	BatchMs int		// telemetry batch max wait
+	DataDir string	// local artifacts (runs/<run_id>/...); empty disables
 }
 
 type AgentConfig struct {
@@ -125,9 +130,7 @@ func (srv AgentConfig) Validate() error {
 	switch RunMode(srv) {
 	// Validate OneShot Config
 	case ONESHOT:
-		_, err := gocql.ParseConsistencyWrapper(srv.OneShot.TestMode); if err != nil {
-			return fmt.Errorf("Invalid consistency parameter value: %s", srv.OneShot.TestMode)
-		}
+		return srv.OneShot.Validate()
 
 	// Validate Agent Config
 	case AGENT:
@@ -137,13 +140,55 @@ func (srv AgentConfig) Validate() error {
 	return nil
 }
 
+// Modes the one-shot runtime cannot run yet: they need the timeout-injection
+// chaos hook (US-018) and the auditor (US-050) respectively.
+var unsupportedModes = map[string]string{
+	"timeout": "needs injected write timeouts (US-018), not implemented yet",
+	"audit":   "needs the token-range auditor (US-050), not implemented yet",
+}
+
+// Validate checks every field and reports all problems together.
 func (runc RunConfig) Validate() error {
+	var errs []error
 
 	isValid := false
 	for tm := range testModes {
 		if testModes[tm] == runc.TestMode { isValid = true }
 	}
-	if !isValid { return fmt.Errorf("invalid test mode: %s", runc.TestMode) }
-	
-	return nil
+	if !isValid {
+		errs = append(errs, fmt.Errorf("invalid test mode: %s", runc.TestMode))
+	} else if why, ok := unsupportedModes[runc.TestMode]; ok {
+		errs = append(errs, fmt.Errorf("mode %s is not supported by the runtime: %s", runc.TestMode, why))
+	}
+	if runc.Rooms <= 0 {
+		errs = append(errs, fmt.Errorf("rooms must be positive, got %d", runc.Rooms))
+	}
+	if runc.UserPerRoom <= 0 {
+		errs = append(errs, fmt.Errorf("users-per-room must be positive, got %d", runc.UserPerRoom))
+	}
+	if runc.Freq <= 0 || runc.Freq > 1000 {
+		errs = append(errs, fmt.Errorf("freq must be in 1..1000 Hz, got %d", runc.Freq))
+	}
+	if runc.Duration <= 0 {
+		errs = append(errs, fmt.Errorf("duration must be positive, got %d", runc.Duration))
+	}
+	if runc.ClockOffset < 0 {
+		errs = append(errs, fmt.Errorf("offset must be >= 0, got %d", runc.ClockOffset))
+	}
+	if runc.DelayMs <= 0 {
+		errs = append(errs, fmt.Errorf("delay-ms must be positive, got %d", runc.DelayMs))
+	}
+	if runc.BatchFrames <= 0 {
+		errs = append(errs, fmt.Errorf("batch-frames must be positive, got %d", runc.BatchFrames))
+	}
+	if runc.BatchMs <= 0 {
+		errs = append(errs, fmt.Errorf("batch-ms must be positive, got %d", runc.BatchMs))
+	}
+	if cl, err := gocql.ParseConsistencyWrapper(runc.TelemetryCl); err != nil {
+		errs = append(errs, fmt.Errorf("invalid telemetry consistency: %s", runc.TelemetryCl))
+	} else if cl != gocql.One && cl != gocql.Quorum {
+		errs = append(errs, fmt.Errorf("telemetry consistency must be ONE or QUORUM, got %s", runc.TelemetryCl))
+	}
+
+	return errors.Join(errs...)
 }
