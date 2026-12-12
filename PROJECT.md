@@ -823,20 +823,27 @@ visibility and the TUI.
 
 ## 12. Current repository state and gaps
 
+State after PR #3 (`main` @ `f40a1a6`) and the cleanup that followed it. §7.1/§7.2 describe the
+target; this table is what exists.
+
 | Area | State |
 |---|---|
-| `cmd/anti-interrupt/main.go` | Good context wiring; subcommands registered |
-| `internal/simulator` | Stub `Run`; flags exist |
-| `internal/backend` | Stub HTTP `/`; **flags registered inside `RunE` (never parsed)**; `srv.Close` rather than graceful `Shutdown` |
-| `internal/tui` | Stub |
-| `internal/schema` | Bootstrap + migrate; **migration errors swallowed**; `defer Close` after query |
-| `schema.cql` | Minimal telemetry + claims + turns + counters; missing naive/state/profiles/lookup/heartbeats/bench tables |
-| Benchmark tables | Not implemented |
-| Tests | None yet |
-| Docs | `ASSUMPTIONS.md` is an early draft; this document supersedes it |
+| `cmd/anti-interrupt/main.go` | One `signal.NotifyContext` root; registers `migrate`, `agent`, `audit`, `tui` |
+| `migrate` (`internal/schema`, `cql/`) | Bootstrap + embedded migrations 001–008 (incl. heartbeats, profiles, lookup, `room_active_state`/`_naive`); errors propagate; `--clean` drops every migrated table and re-applies |
+| `agent` one-shot (`internal/agent`, `internal/runtime`) | Participant runtime for all rooms/users of one process; modes `random`, `races`, `fairness`, `skew`, `collision`, `scale`, `failure`; JSON summary to stdout and `runs/<run_id>/summary.json` |
+| `agent --host` | HTTP server with a placeholder handler only; descoped (D13) |
+| A1 telemetry (`internal/telemetry`) | Minute buckets, `USING TTL 600`, batching, drop counters, latency histograms |
+| A2/A3 floor (`internal/arbiter`, `internal/cassandra`) | Write-wait-read at QUORUM without LWT, `turn_seq`, `RELEASED` instead of DELETE, heartbeats with TTL, client-side clock offset |
+| A4 torn rows | Tables migrated and checked by `audit`; **no writer yet** |
+| A5 counters vs ledger (`internal/accounting`) | Idempotent ledger with retry, counters at ONE without retry, drift check in `audit`; **`timeout` mode rejected** (no chaos hook yet) |
+| A6 lookup + audit (`internal/auditor`, `audit`) | Token-range scan with dedupe, one-winner-per-turn and drift oracles; **nobody writes `active_room_by_user` or `speaker_profiles` yet** |
+| Multi-machine runs | **Clients sharing a `--run-id` generate the same user ids; `audit` takes one summary** |
+| `tui`, observer, `report`, orchestrator, `bench_*` tables | Not implemented; descoped (D13) |
+| Tests | Unit tests on `memstore`/fakes for arbiter, accounting, auditor, runtime, telemetry, config, metrics, schema; Cassandra integration tests behind the `integration` build tag |
 
-**Blocking bugs to fix first:** flag registration, migration error propagation, graceful shutdown
-context, and a single migrator.
+**Open gaps for the lab:** multi-machine runs with a shared run id, A4 writer, A5 timeout injection,
+A6 lookup/profile writers and the `ALLOW FILTERING` demo, fault-injection runs, the stress matrix
+and the report.
 
 ---
 
@@ -856,6 +863,7 @@ context, and a single migrator.
 | D10 | **Clock skew is simulated inside the client (`--clock-offset`).** | Reproducible and safe; avoids changing OS time. |
 | D11 | **`backend` is renamed `agent`; alias retained.** | The process is a client node with a control API, not a data backend. |
 | D12 | **Counters are aggregated per turn/second, never per frame.** | Per-frame counters are a hotspot and a correctness hazard. |
+| D13 | **Descoped: agent HTTP control plane (`/v1/runs`), orchestrator, observer, `tui`, `report` and the `bench_*` tables.** Multi-machine runs use the one-shot `agent` with a shared `--run-id` and a common start time; results are the per-client `summary.json` files plus `audit`. | The course requires a console client run on several nodes, a stress test and fault tolerance, not a control plane or live dashboard. The time goes to the A1–A6 demonstrations and measurements instead. |
 
 ---
 
