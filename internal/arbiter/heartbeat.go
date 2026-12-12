@@ -202,20 +202,23 @@ func (h *Heartbeater) loop(ctx context.Context, b *Beat, ticker Ticker) {
 		err := h.store.WriteHeartbeat(wctx, b.key.RoomID, b.key.TurnSeq, b.key.UserID, h.cfg.SeenAt(), h.cfg.TTL)
 		cancel()
 		now := h.cfg.Clock.Now()
+		// The acked/failed counters are bumped last, after the stale check, so
+		// that a reader who sees Acked+Failed == Attempts knows the write has
+		// been fully accounted for.
 		if err == nil {
-			b.acked.Add(1)
 			// An ack that arrives after a gap of >= TTL means the row
 			// expired in between: still a stale episode.
 			h.checkStale(b, now.Sub(lastAck), now, lastErr)
 			lastAck, lastErr = now, nil
+			b.acked.Add(1)
 			return
 		}
 		if ctx.Err() != nil {
 			return // shutting down; not a liveness failure
 		}
-		b.failed.Add(1)
 		lastErr = err
 		h.checkStale(b, now.Sub(lastAck), now, lastErr)
+		b.failed.Add(1)
 	}
 
 	beat()

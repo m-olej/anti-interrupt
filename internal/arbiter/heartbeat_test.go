@@ -133,6 +133,24 @@ func (s *fakeHBStore) numWrites() int {
 	return len(s.writes)
 }
 
+// settle waits until every write the beat has issued has been fully processed
+// (stale check and bookkeeping done). waitWrite alone only proves the store saw
+// the write; the loop may not have looked at the result yet.
+func settle(t *testing.T, b *Beat) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		st := b.Stats()
+		if st.Acked+st.Failed == st.Attempts {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("heartbeat loop did not settle: %+v", st)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func waitWrite(t *testing.T, s *fakeHBStore) {
 	t.Helper()
 	select {
@@ -296,17 +314,20 @@ func TestHeartbeatStaleDetectedOnceAfterTTLWithoutAck(t *testing.T) {
 	b := h.Start(context.Background(), key)
 	defer b.Stop()
 	waitWrite(t, s) // acked at t0
+	settle(t, b)
 
 	s.setFailing(true)
 	for i := 0; i < 3; i++ { // t0+0.5, +1.0, +1.5: failing but within TTL
 		c.Advance(500 * time.Millisecond)
 		waitWrite(t, s)
+		settle(t, b)
 	}
 	if b.Stale() {
 		t.Fatal("stale before TTL elapsed")
 	}
 	c.Advance(500 * time.Millisecond) // t0+2.0: gap == TTL
 	waitWrite(t, s)
+	settle(t, b)
 	if !b.Stale() {
 		t.Fatal("expected stale after TTL without ack")
 	}
@@ -314,10 +335,12 @@ func TestHeartbeatStaleDetectedOnceAfterTTLWithoutAck(t *testing.T) {
 	s.setFailing(false)
 	c.Advance(500 * time.Millisecond)
 	waitWrite(t, s)
+	settle(t, b)
 	s.setFailing(true)
 	for i := 0; i < 5; i++ {
 		c.Advance(500 * time.Millisecond)
 		waitWrite(t, s)
+		settle(t, b)
 	}
 	b.Stop()
 	mu.Lock()
