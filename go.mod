@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/gocql/gocql v1.7.0
+	github.com/google/uuid v1.6.0
 	github.com/scylladb/gocqlx/v3 v3.0.4
 	github.com/spf13/cobra v1.10.2
 )
@@ -11,7 +12,6 @@ require (
 replace github.com/gocql/gocql => github.com/scylladb/gocql v1.20.0
 
 require (
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/scylladb/go-reflectx v1.0.1 // indirect

@@ -32,24 +32,28 @@ func runMigration(session gocqlx.Session) error {
 	return nil
 }
 
-func truncKeyspace(session gocqlx.Session) error {
+// migratedTables lists every table the cql/ migrations create, plus the
+// migration bookkeeping table. migrate --clean drops all of them;
+// TestMigratedTablesCoverMigrations keeps the list in step with cql/.
+var migratedTables = []string{
+	"gocqlx_migrate",
+	"audio_telemetry",
+	"floor_claims",
+	"completed_speech_turns",
+	"room_call_counters",
+	"floor_heartbeats",
+	"speaker_profiles",
+	"active_room_by_user",
+	"room_active_state",
+	"room_active_state_naive",
+}
 
-	tablesToDrop := []string{
-		"gocqlx_migrate",
-		"audio_telemetry", 
-		"floor_claims",
-		"completed_speech_turns",
-		"room_call_counters",
-		"floor_heartbeats",
-		"speaker_profiles",
-		"active_room_by_user",
-	}
-	for _, table := range tablesToDrop {
+func truncKeyspace(session gocqlx.Session) error {
+	for _, table := range migratedTables {
 		stmt := "DROP TABLE IF EXISTS " + table
 		if err := session.ExecStmt(stmt); err != nil {
-			return fmt.Errorf("Failed to execute: %s", stmt)
+			return fmt.Errorf("failed to execute %q: %w", stmt, err)
 		}
 	}
-
 	return nil
 }

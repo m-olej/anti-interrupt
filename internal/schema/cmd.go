@@ -66,16 +66,15 @@ func Run(ctx context.Context, cfg config.CassandraConfig) error {
 
 	// Require the keyspace to exist, bootstap first
 	if cfg.Reset {
+		log.Info("Dropping all migrated tables (--clean)")
 		err = truncKeyspace(session); if err != nil {
 			log.Error("Pre-migration clean error: ", "error", err)
 			return err
 		}
-	} else {
-		err = runMigration(session); if err != nil {
-			log.Error("Error during migration: ", "error", err)	
-			return err
-		}
-
+	}
+	err = runMigration(session); if err != nil {
+		log.Error("Error during migration: ", "error", err)
+		return err
 	}
 
 	log.Info("Migrations done")

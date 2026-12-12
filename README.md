@@ -30,60 +30,48 @@ More importantly with *RF=3* `QUORUM`, which is $/floor{RF/2} + 1$ tolerates a s
 
 ## Project structure
 
-The main goal is to limit friction, when running project in the lab. 
-
-A single binary `app`, which can run all 3 services: *simulator*, *auditor*, *tui*
+One Go module and one binary, `anti-interrupt`, with a cobra subcommand per role. Every
+participant writes to Cassandra directly; there is no proxy or central server in the data path.
 
 ```
-root/
-├── go.mod                      # Go module declaration (+dependencies) -> single project
-├── go.sum
-├── Makefile                    # Script automation (building, cluster deployment, ...)
-├── docker-compose.yml          # Cassandra
-├── schema.cql                  # Cassandra table schema
-├── README.md
-│
-├── cmd/
-│   └── app/
-│       └── main.go             # cobra (cmdline library) root, ≤60 lines
-│
-├── internal/                   
-│   ├── config/                # Config struct + loaders (flags → env → defaults)
-│   ├── cassandra/             # session factory, retry policy, idempotency helpers
-│   ├── schema/                # CQL constants, DDL bootstrap
-│   ├── domain/                # Room, User, SpeechTurn, FloorClaim, ...
-│   ├── telemetry/             # audio_telemetry writes, TTL bucketing
-│   ├── arbiter/               # floor-claim state machine (write-wait-read)
-│   ├── auditor/               # token-range paginator, Statistics
-│   ├── counter/               # room_call_counters + completed_speech_turns
-│   ├── transport/             # HTTP/gRPC handlers (shared by simulator↔backend↔tui)
-│   │# All 3 apps (cobra subcommands) can import above modules
-│   ├── simulator/
-│   │   ├── cmd.go             # cobra subcommand (app simulator)
-│   │   ├── spawner.go
-│   │   ├── scheduler.go       # races / fairness / random modes
-│   │   └── logger.go
-│   ├── backend/
-│   │   └── cmd.go             # cobra subcommand (app auditor); wires arbiter + auditor
-│   └── tui/
-│       ├── cmd.go
-│       ├── fetch.go
-│       └── display.go
-│
-└── api/                        # optional: .proto files (might be nice to let the arbiter and tui communicate via gRPC for throughput maximalization :) )
-└── v1/*.proto
+.
+├── cmd/anti-interrupt/main.go   # cobra root: one signal-aware context, subcommands below
+├── cql/                         # numbered migrations (001..008), embedded into the binary
+├── internal/
+│   ├── schema/                  # `migrate`: keyspace bootstrap, migrations, --clean
+│   ├── agent/                   # `agent`: one-shot participant run (HTTP mode is a stub)
+│   ├── audit/                   # `audit`: post-run audit command
+│   ├── auditor/                 # token-range scan with dedupe and the A2/A4/A5/A6 oracles
+│   ├── runtime/                 # participant runtime: rooms, users, modes, summary
+│   ├── telemetry/               # 100 Hz frame generator, batching, TTL writes (A1)
+│   ├── arbiter/                 # write-wait-read floor claims, heartbeats, priority (A2, A3)
+│   ├── accounting/              # idempotent turn ledger + counters (A5)
+│   ├── cassandra/               # session factory and CQL statements
+│   ├── memstore/                # in-memory store for tests without Cassandra
+│   ├── metrics/                 # histograms and counters for the summary
+│   ├── config/  domain/         # flags/validation, shared types
+│   └── tui/                     # stub, descoped (see PROJECT.md §13)
+├── docker-compose.yaml          # 3-node cassandra:4.1 cluster (cass1..cass3, ports 9042-9044)
+├── PROJECT.md                   # design source of truth (assumptions A1-A6, data model, protocols)
+└── IMPLEMENTATION.md            # implementation notes
 ```
 
---- 
+`schema.cql` in the root is an early draft; the schema that is applied is `cql/`.
 
-# **Commands**:
-- `backend`: start backend with default values
+# **Commands**
+
+| Command | What it does |
+|---|---|
+| `migrate` | Creates the keyspace (`--rf`, default 3) and applies pending `cql/` migrations, then exits. `--clean` first drops every migrated table, then re-applies all migrations. |
+| `agent` | Without `--host`: one-shot participant run (below), writes a JSON summary and exits. With `--host`: HTTP mode, currently a stub. |
+| `audit` | Post-run audit of one run against its summary (below). |
+| `tui` | Stub, descoped. |
 
 *Helpers*:
-- `make`: build app
-- `docker compose up -d --wait`: deploys cassandra container cluster, --wait signals to exit the command only after the last container has joined the cluster
-- `make cqlsh`: connect to cassandra cluster
-- `make connect`: connect to app keyspace
+- `make build`: build `./anti-interrupt` (ignored by git)
+- `docker compose up -d --wait`: deploys the Cassandra cluster; `--wait` returns only after every node is healthy
+- `make cqlsh`: connect to the cluster
+- `make connect`: connect to the app keyspace
 
 # **One-shot run**
 
