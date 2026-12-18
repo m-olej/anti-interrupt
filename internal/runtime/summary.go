@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"anti-interrupt/internal/errkind"
 	"anti-interrupt/internal/metrics"
 	"anti-interrupt/internal/telemetry"
 )
@@ -66,6 +67,7 @@ type TelemetrySummary struct {
 	Generated    int64           `json:"generated"`
 	Acked        int64           `json:"acked"`
 	Failed       int64           `json:"failed"`
+	ErrorKinds   errkind.Summary `json:"error_kinds"`   // failed batch attempts by kind
 	DroppedQueue int64           `json:"dropped_queue"` // writer buffer full
 	DroppedTicks int64           `json:"dropped_ticks"` // scheduler fell behind
 	Unaccounted  int64           `json:"unaccounted"`   // generated − acked − failed − dropped; 0 when drained
@@ -84,6 +86,7 @@ type FloorSummary struct {
 	StaleTakeovers  int64           `json:"stale_takeovers"` // attempts that moved past a dead turn
 	StaleSpeakers   int64           `json:"stale_speakers"`  // speakers whose own heartbeat lapsed for a TTL
 	Errors          int64           `json:"errors"`
+	ErrorKinds      errkind.Summary `json:"error_kinds"` // Errors by kind: unavailable = QUORUM lost
 	TurnsCompleted  int64           `json:"turns_completed"`
 	Releases        int64           `json:"releases"`
 	ReleaseErrors   int64           `json:"release_errors"`
@@ -153,6 +156,7 @@ func (r *run) summary(status string, ended time.Time) *Summary {
 	t.Generated = int64(ts.Generated)
 	t.Acked = int64(ts.Acked)
 	t.Failed = int64(ts.Failed)
+	t.ErrorKinds = ts.ErrorKinds
 	t.DroppedQueue = int64(ts.Dropped)
 	t.DroppedTicks = int64(ts.TicksDropped)
 	t.Unaccounted = t.Generated - t.Acked - t.Failed - t.DroppedQueue
@@ -168,7 +172,7 @@ func (r *run) summary(status string, ended time.Time) *Summary {
 	s.Floor = FloorSummary{
 		Attempts: f.Attempts.Load(), Wins: f.Wins.Load(), Losses: f.Losses.Load(),
 		Busy: f.Busy.Load(), StaleTakeovers: f.StaleTakeovers.Load(), StaleSpeakers: f.StaleSpeakers.Load(),
-		Errors: f.Errors.Load(), TurnsCompleted: r.turnsDone.Load(), Releases: f.Releases.Load(),
+		Errors: f.Errors.Load(), ErrorKinds: f.ErrorKinds.Summary(), TurnsCompleted: r.turnsDone.Load(), Releases: f.Releases.Load(),
 		ReleaseErrors: f.ReleaseErrors.Load(), Heartbeats: f.Heartbeats.Load(), HeartbeatErrors: f.HeartbeatErrs.Load(),
 		Acquire: f.Acquire.Summary(), ClaimWrite: f.ClaimWrite.Summary(),
 		VerifyRead: f.VerifyRead.Summary(), HeartbeatWrite: f.HeartbeatWrite.Summary(),

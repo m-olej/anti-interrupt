@@ -839,11 +839,12 @@ target; this table is what exists.
 | A5 counters vs ledger (`internal/accounting`) | Idempotent ledger with retry, counters at ONE without retry, drift check in `audit`; **`timeout` mode rejected** (no chaos hook yet) |
 | A6 lookup + audit (`internal/auditor`, `audit`) | Token-range scan with dedupe, one-winner-per-turn and drift oracles; **nobody writes `active_room_by_user` or `speaker_profiles` yet** |
 | Multi-machine runs | Shared `--run-id` + `--start-at`; user ids carry the `--client-id`, rooms depend on the run only; `audit --run-dir` / repeated `--summary` merges every client |
+| Fault demo (`scripts/failure-demo.sh`, `make fault-one/two/netem`) | Stops 1 or 2 nodes (or netem on one) mid-run, waits for recovery and hinted handoff, audits; errors counted by kind (`unavailable`/`timeout`/`no_host`/`other`) in the summary; events in `runs/<run_id>/faults.ndjson` |
 | `tui`, observer, `report`, orchestrator, `bench_*` tables | Not implemented; descoped (D13) |
 | Tests | Unit tests on `memstore`/fakes for arbiter, accounting, auditor, runtime, telemetry, config, metrics, schema; Cassandra integration tests behind the `integration` build tag |
 
 **Open gaps for the lab:** A4 writer, A5 timeout injection,
-A6 lookup/profile writers and the `ALLOW FILTERING` demo, fault-injection runs, the stress matrix
+A6 lookup/profile writers and the `ALLOW FILTERING` demo, the stress matrix
 and the report.
 
 ---

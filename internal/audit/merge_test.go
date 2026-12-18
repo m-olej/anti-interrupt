@@ -85,3 +85,15 @@ func TestSummaryPathsFromRunDir(t *testing.T) {
 		t.Error("an empty run dir must be an error")
 	}
 }
+
+func TestLedgerProblemAllowsTimedOutWrites(t *testing.T) {
+	sum := &Merged{LedgerWrites: 34, LedgerErrors: 2}
+	for rows, wantProblem := range map[int64]bool{33: true, 34: false, 35: false, 36: false, 37: true} {
+		var r Report
+		r.Drift.LedgerTurns = rows
+		got := len(problems(r, sum)) > 0
+		if got != wantProblem {
+			t.Errorf("rows=%d: problem=%v, want %v (%v)", rows, got, wantProblem, problems(r, sum))
+		}
+	}
+}

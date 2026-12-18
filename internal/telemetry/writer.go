@@ -266,8 +266,9 @@ func (w *Writer) write(ctx context.Context, b pending) {
 		}
 		w.stats.BatchErrors.Add(1)
 		if ctx.Err() != nil {
-			break
+			break // the run's drain deadline, not a Cassandra error
 		}
+		w.stats.ErrorKinds.Add(err)
 	}
 	w.stats.Failed.Add(n)
 }

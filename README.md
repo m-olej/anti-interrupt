@@ -122,6 +122,38 @@ A client refuses a `--start-at` that is more than a second in the past. Each cli
 `multi_winner_turns` only sees its own users; the audit checks one winner per turn across all
 clients. In `fairness` mode every client has its own moderator per room.
 
+# **Fault-tolerance demo**
+
+```sh
+make build && docker compose up -d --wait
+make fault-one     # docker stop cass2 15 s into a 60 s run, docker start at 40 s
+make fault-two     # the same with cass2 and cass3: QUORUM is lost for 25 s
+make fault-netem   # tc netem "delay 200ms 50ms loss 5%" on cass2 instead (pulls nicolaka/netshoot for tc)
+# or with your own settings and agent flags:
+DURATION=90 FAULT_AT=20 RECOVER_AT=60 MODE=random scripts/failure-demo.sh two-down --users-per-room 20
+```
+
+The script runs one client (`--client-id failure-<scenario>`), injects the fault, undoes it, waits
+until all nodes are Up/Normal and no node has pending hints, and audits the run. Everything lands in
+`runs/<run_id>/`: the summary, the client log, `faults.ndjson` (run start, fault, recovery, cluster
+healthy, hints drained, audit exit codes, with UTC times), `nodetool status` before/during/after,
+`audit-early.json` (right after recovery) and `audit.json` (after hinted handoff).
+
+What to expect on the compose cluster (RF = 3, claims at QUORUM, telemetry at ONE):
+- **one node down:** claims keep working (a few `timeout` errors until the driver marks the node
+  down), no turn with several winners, no telemetry lost.
+- **two nodes down:** claims fail fast with `unavailable` (or `timeout`), counted in
+  `floor.error_kinds`; the client does not hang and wins turns again after recovery. Telemetry at
+  ONE is still accepted, but the writer queue overflows while requests to dead replicas time out
+  (`telemetry.dropped_queue`). Frames acked at ONE during the outage are missing from QUORUM reads
+  until hints are replayed, so `audit-early.json` reports `loss` and `audit.json` `no_loss`. A
+  ledger write that timed out can still be applied (`ledger.applied_after_err`); the audit accepts
+  rows between the acknowledged and the acknowledged plus failed writes.
+- **netem on one node:** nothing fails outright, but the slow node coordinates about a third of the
+  token-aware writes: telemetry p99 rises to ~240 ms and the writer queue overflows (more dropped
+  frames than with two nodes down), claim acquisition p99 reaches ~1.4 s with some `timeout`
+  errors; still no turn with several winners and no acked frame lost.
+
 # **Audit a run**
 
 ```sh

@@ -23,6 +23,7 @@ import (
 	"anti-interrupt/internal/arbiter"
 	"anti-interrupt/internal/config"
 	"anti-interrupt/internal/domain"
+	"anti-interrupt/internal/errkind"
 	"anti-interrupt/internal/metrics"
 	"anti-interrupt/internal/telemetry"
 )
@@ -61,6 +62,7 @@ type floorStats struct {
 	Busy           metrics.Counter
 	StaleTakeovers metrics.Counter
 	Errors         metrics.Counter
+	ErrorKinds     errkind.Counts // Errors by kind (unavailable, timeout, ...)
 	Releases       metrics.Counter
 	ReleaseErrors  metrics.Counter
 	Heartbeats     metrics.Counter // acknowledged heartbeat writes
@@ -343,6 +345,7 @@ func (r *run) attempt(ctx context.Context, p *participant, claimTS int64) (arbit
 	case err != nil:
 		if ctx.Err() == nil {
 			r.floor.Errors.Inc()
+			r.floor.ErrorKinds.Add(err)
 			r.log.Debug("Claim attempt failed", "room_id", p.room, "user_id", p.user, "error", err)
 		}
 		return out, false
