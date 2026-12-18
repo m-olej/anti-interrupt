@@ -64,7 +64,8 @@ participant writes to Cassandra directly; there is no proxy or central server in
 |---|---|
 | `migrate` | Creates the keyspace (`--rf`, default 3) and applies pending `cql/` migrations, then exits. `--clean` first drops every migrated table, then re-applies all migrations. |
 | `agent` | Without `--host`: one-shot participant run (below), writes a JSON summary and exits. With `--host`: HTTP mode, currently a stub. |
-| `audit` | Post-run audit of one run against its summary (below). |
+| `audit` | Post-run audit of a run against its clients' summaries (below). |
+| `table` | Collects finished run directories into one CSV/Markdown results table. |
 | `tui` | Stub, descoped. |
 
 *Helpers*:
@@ -153,6 +154,24 @@ What to expect on the compose cluster (RF = 3, claims at QUORUM, telemetry at ON
   token-aware writes: telemetry p99 rises to ~240 ms and the writer queue overflows (more dropped
   frames than with two nodes down), claim acquisition p99 reaches ~1.4 s with some `timeout`
   errors; still no turn with several winners and no acked frame lost.
+
+# **Stress test**
+
+```sh
+make build && docker compose up -d --wait
+make stress                                   # baseline (4 × 10 × 100 Hz) + users_per_room 10/25/50/100
+SWEEP="10 50 100" DURATION=60 scripts/stress.sh --telemetry_concistency QUORUM   # variant
+./anti-interrupt table runs/<id1> runs/<id2> --csv results.csv   # table over any run dirs
+```
+
+Each run (30 s, `--seed 1`, mode `random`) is audited and gets `label`, `audit.json` and
+`nodetool tablestats/tablehistograms` for `audio_telemetry` (after a flush; table-wide numbers)
+in its run directory. The script ends with `runs/stress-<time>.md` and `.csv`, one row per run:
+offered vs acked frames/s, drops, telemetry write p50/p99, claim latency, multi-winner turns and the
+audit verdict (the CSV has every column, also rows per (room, minute) partition and the largest
+partition). The saturation point is the first row where acked frames/s stops following the offered
+load, drops appear and p99 jumps. For several machines run each row with a shared `--run-id`/
+`--start-at` and pass the run directories to `table`; it sums the clients of a run.
 
 # **Audit a run**
 

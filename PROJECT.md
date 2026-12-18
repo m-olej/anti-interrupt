@@ -840,12 +840,12 @@ target; this table is what exists.
 | A6 lookup + audit (`internal/auditor`, `audit`) | Token-range scan with dedupe, one-winner-per-turn and drift oracles; **nobody writes `active_room_by_user` or `speaker_profiles` yet** |
 | Multi-machine runs | Shared `--run-id` + `--start-at`; user ids carry the `--client-id`, rooms depend on the run only; `audit --run-dir` / repeated `--summary` merges every client |
 | Fault demo (`scripts/failure-demo.sh`, `make fault-one/two/netem`) | Stops 1 or 2 nodes (or netem on one) mid-run, waits for recovery and hinted handoff, audits; errors counted by kind (`unavailable`/`timeout`/`no_host`/`other`) in the summary; events in `runs/<run_id>/faults.ndjson` |
+| Stress test (`scripts/stress.sh`, `make stress`, `table`) | Baseline + `users_per_room` sweep, each run audited with `nodetool` table stats; `table` merges run dirs (all clients) into CSV/Markdown |
 | `tui`, observer, `report`, orchestrator, `bench_*` tables | Not implemented; descoped (D13) |
 | Tests | Unit tests on `memstore`/fakes for arbiter, accounting, auditor, runtime, telemetry, config, metrics, schema; Cassandra integration tests behind the `integration` build tag |
 
 **Open gaps for the lab:** A4 writer, A5 timeout injection,
-A6 lookup/profile writers and the `ALLOW FILTERING` demo, the stress matrix
-and the report.
+A6 lookup/profile writers and the `ALLOW FILTERING` demo (descoped to report limitations), and the report.
 
 ---
 
