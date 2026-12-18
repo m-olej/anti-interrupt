@@ -845,7 +845,8 @@ target; this table is what exists.
 | Tests | Unit tests on `memstore`/fakes for arbiter, accounting, auditor, runtime, telemetry, config, metrics, schema; Cassandra integration tests behind the `integration` build tag |
 
 **Open gaps for the lab:** A4 writer, A5 timeout injection,
-A6 lookup/profile writers and the `ALLOW FILTERING` demo (descoped to report limitations), and the report.
+A6 lookup/profile writers and the `ALLOW FILTERING` demo, all descoped and described as limitations in
+[docs/REPORT.md](docs/REPORT.md) §7. The report and the lab runbook ([docs/LAB.md](docs/LAB.md)) are written.
 
 ---
 

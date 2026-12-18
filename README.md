@@ -1,3 +1,11 @@
+# Anti-Interrupt
+
+Lock-free floor control for a video call on Cassandra (no LWT, no DELETE on floor state).
+
+- **Report** (Polish): [docs/REPORT.md](docs/REPORT.md): schema, assumptions A1–A6, measurements, limitations
+- **Lab runbook and demo scenario** (Polish): [docs/LAB.md](docs/LAB.md)
+- **Design source of truth**: [PROJECT.md](PROJECT.md)
+
 ## Development Deployment
 
 **Options**:
@@ -52,6 +60,8 @@ participant writes to Cassandra directly; there is no proxy or central server in
 │   ├── config/  domain/         # flags/validation, shared types
 │   └── tui/                     # stub, descoped (see PROJECT.md §13)
 ├── docker-compose.yaml          # 3-node cassandra:4.1 cluster (cass1..cass3, ports 9042-9044)
+├── docs/                        # REPORT.md (results), LAB.md (runbook, demo)
+├── scripts/                     # failure-demo.sh, stress.sh, gen-schema.sh
 ├── PROJECT.md                   # design source of truth (assumptions A1-A6, data model, protocols)
 └── IMPLEMENTATION.md            # implementation notes
 ```
