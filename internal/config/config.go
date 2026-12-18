@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gocql/gocql"
 )
@@ -63,7 +64,8 @@ type RunConfig struct {
 	DelayMs int		// claim stabilization window (PROJECT.md §6.2)
 	BatchFrames int	// telemetry batch size
 	BatchMs int		// telemetry batch max wait
-	DataDir string	// local artifacts (runs/<run_id>/...); empty disables
+	DataDir string	// local artifacts (runs/<run_id>/<client>/...); empty disables
+	StartAt string	// RFC3339 wall-clock start shared by all clients of a run; empty: start now
 }
 
 type AgentConfig struct {
@@ -184,6 +186,9 @@ func (runc RunConfig) Validate() error {
 	if runc.BatchMs <= 0 {
 		errs = append(errs, fmt.Errorf("batch-ms must be positive, got %d", runc.BatchMs))
 	}
+	if _, err := runc.StartTime(); err != nil {
+		errs = append(errs, err)
+	}
 	if cl, err := gocql.ParseConsistencyWrapper(runc.TelemetryCl); err != nil {
 		errs = append(errs, fmt.Errorf("invalid telemetry consistency: %s", runc.TelemetryCl))
 	} else if cl != gocql.One && cl != gocql.Quorum {
@@ -191,4 +196,16 @@ func (runc RunConfig) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// StartTime parses StartAt; the zero time means "start now".
+func (runc RunConfig) StartTime() (time.Time, error) {
+	if runc.StartAt == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, runc.StartAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("start-at must be an RFC3339 time such as 2026-12-18T15:00:00Z, got %q", runc.StartAt)
+	}
+	return t, nil
 }

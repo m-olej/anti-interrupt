@@ -22,7 +22,7 @@ import (
 const floorOpTimeout = time.Second
 
 // runOneShot executes a single participant run against the cluster, prints the
-// summary as JSON on stdout and writes it under <data-dir>/<run_id>/.
+// summary as JSON on stdout and writes it under <data-dir>/<run_id>/<client_id>/.
 func runOneShot(ctx context.Context, log *slog.Logger, cfg config.RunConfig, cassCfg config.CassandraConfig) error {
 	if cfg.ClientId == "" {
 		host, err := os.Hostname()

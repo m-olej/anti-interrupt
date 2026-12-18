@@ -23,6 +23,7 @@ import (
 	"anti-interrupt/internal/arbiter"
 	"anti-interrupt/internal/config"
 	"anti-interrupt/internal/domain"
+	"anti-interrupt/internal/errkind"
 	"anti-interrupt/internal/metrics"
 	"anti-interrupt/internal/telemetry"
 )
@@ -61,6 +62,7 @@ type floorStats struct {
 	Busy           metrics.Counter
 	StaleTakeovers metrics.Counter
 	Errors         metrics.Counter
+	ErrorKinds     errkind.Counts // Errors by kind (unavailable, timeout, ...)
 	Releases       metrics.Counter
 	ReleaseErrors  metrics.Counter
 	Heartbeats     metrics.Counter // acknowledged heartbeat writes
@@ -111,6 +113,10 @@ func Run(ctx context.Context, cfg config.RunConfig, deps Deps, log *slog.Logger)
 	if cfg.Seed == 0 {
 		cfg.Seed = time.Now().UnixNano()
 	}
+	startAt, _ := cfg.StartTime() // validated above
+	if !startAt.IsZero() && time.Until(startAt) < -time.Second {
+		return nil, fmt.Errorf("start-at %s is already in the past", startAt.Format(time.RFC3339))
+	}
 	if cfg.TestMode == "skew" && cfg.ClockOffset == 0 {
 		cfg.ClockOffset = int(skewDefault / time.Millisecond)
 	}
@@ -137,15 +143,25 @@ func Run(ctx context.Context, cfg config.RunConfig, deps Deps, log *slog.Logger)
 		return nil, err
 	}
 
+	// Clients of a multi-machine run wait for the shared start, so their
+	// telemetry overlaps and, in races/collision, their beats line up.
+	r.start = time.Now()
+	if wait := time.Until(startAt); wait > 0 {
+		log.Info("Waiting for the shared start", "start_at", startAt.UTC().Format(time.RFC3339Nano), "wait", wait.Round(time.Millisecond))
+		if !sleepCtx(ctx, wait) {
+			return nil, ctx.Err()
+		}
+		r.start = startAt
+	}
+
 	duration := time.Duration(cfg.Duration) * time.Second
-	runCtx, cancelRun := context.WithTimeout(ctx, duration)
+	runCtx, cancelRun := context.WithDeadline(ctx, r.start.Add(duration))
 	defer cancelRun()
 	// Final releases, ledger rows and counter flushes still go out after the
 	// run ends, bounded by drainTimeout.
-	drainCtx, cancelDrain := context.WithTimeout(context.WithoutCancel(ctx), duration+drainTimeout)
+	drainCtx, cancelDrain := context.WithDeadline(context.WithoutCancel(ctx), r.start.Add(duration+drainTimeout))
 	defer cancelDrain()
 
-	r.start = time.Now()
 	log.Info("Run starting", "mode", cfg.TestMode, "rooms", cfg.Rooms, "users_per_room", cfg.UserPerRoom,
 		"freq", cfg.Freq, "duration_s", cfg.Duration, "seed", cfg.Seed, "clock_offset_ms", cfg.ClockOffset)
 
@@ -193,12 +209,14 @@ func (r *run) buildParticipants() error {
 	offsetMax := time.Duration(r.cfg.ClockOffset) * time.Millisecond
 	floor := timedFloorStore{Store: r.deps.Floor, s: &r.floor}
 	hbStore := timedHeartbeatStore{HeartbeatStore: r.deps.Heartbeats, s: &r.floor}
+	client := clientTag(r.cfg.ClientId)
 	for ri := range r.cfg.Rooms {
 		room := fmt.Sprintf("room-%03d", ri)
 		for ui := range r.cfg.UserPerRoom {
-			// User ids are unique per run so concurrent runs and repeated runs
-			// with the same seed never mix their floor state.
-			user := fmt.Sprintf("u%03d-%03d", ri, ui)
+			// User ids carry the run tag and the client: clients sharing a
+			// run id meet in the same rooms (room ids depend on the run only)
+			// but never play the same user, and their random streams differ.
+			user := fmt.Sprintf("%s-u%03d-%03d", client, ri, ui)
 			p := &participant{
 				room:      roomID(r.cfg.RunId, room),
 				user:      userID(r.cfg.RunId, user),
@@ -243,6 +261,25 @@ func runTag(runID string) string {
 	return tag
 }
 func roomID(runID, room string) string { return runTag(runID) + "-" + room }
+
+// clientTag makes a client id safe and short enough for a user id: letters,
+// digits, '-' and '_' are kept, anything else becomes '_'.
+func clientTag(clientID string) string {
+	if clientID == "" {
+		return "c"
+	}
+	b := []byte(clientID)
+	for i, c := range b {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+		if !ok {
+			b[i] = '_'
+		}
+	}
+	if len(b) > 24 {
+		b = b[:24]
+	}
+	return string(b)
+}
 func userID(runID, user string) string { return runTag(runID) + "-" + user }
 
 // schedule is the single process-wide tick (US-010): every tick emits one frame
@@ -308,6 +345,7 @@ func (r *run) attempt(ctx context.Context, p *participant, claimTS int64) (arbit
 	case err != nil:
 		if ctx.Err() == nil {
 			r.floor.Errors.Inc()
+			r.floor.ErrorKinds.Add(err)
 			r.log.Debug("Claim attempt failed", "room_id", p.room, "user_id", p.user, "error", err)
 		}
 		return out, false

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"anti-interrupt/internal/errkind"
 	"anti-interrupt/internal/metrics"
 	"anti-interrupt/internal/telemetry"
 )
@@ -45,6 +46,7 @@ type Scenario struct {
 	Seed          int64  `json:"seed"`
 	ClockOffsetMs int    `json:"clock_offset_ms"`
 	TelemetryCL   string `json:"telemetry_cl"`
+	StartAt       string `json:"start_at,omitempty"` // shared start of a multi-machine run
 }
 
 type Parameters struct {
@@ -65,6 +67,7 @@ type TelemetrySummary struct {
 	Generated    int64           `json:"generated"`
 	Acked        int64           `json:"acked"`
 	Failed       int64           `json:"failed"`
+	ErrorKinds   errkind.Summary `json:"error_kinds"`   // failed batch attempts by kind
 	DroppedQueue int64           `json:"dropped_queue"` // writer buffer full
 	DroppedTicks int64           `json:"dropped_ticks"` // scheduler fell behind
 	Unaccounted  int64           `json:"unaccounted"`   // generated − acked − failed − dropped; 0 when drained
@@ -83,6 +86,7 @@ type FloorSummary struct {
 	StaleTakeovers  int64           `json:"stale_takeovers"` // attempts that moved past a dead turn
 	StaleSpeakers   int64           `json:"stale_speakers"`  // speakers whose own heartbeat lapsed for a TTL
 	Errors          int64           `json:"errors"`
+	ErrorKinds      errkind.Summary `json:"error_kinds"` // Errors by kind: unavailable = QUORUM lost
 	TurnsCompleted  int64           `json:"turns_completed"`
 	Releases        int64           `json:"releases"`
 	ReleaseErrors   int64           `json:"release_errors"`
@@ -136,6 +140,7 @@ func (r *run) summary(status string, ended time.Time) *Summary {
 		Scenario: Scenario{
 			Mode: c.TestMode, Rooms: c.Rooms, UsersPerRoom: c.UserPerRoom, FreqHz: c.Freq,
 			DurationS: c.Duration, Seed: c.Seed, ClockOffsetMs: c.ClockOffset, TelemetryCL: c.TelemetryCl,
+			StartAt: c.StartAt,
 		},
 		Parameters: Parameters{
 			DelayMs: c.DelayMs, BatchFrames: c.BatchFrames, BatchMs: c.BatchMs,
@@ -151,6 +156,7 @@ func (r *run) summary(status string, ended time.Time) *Summary {
 	t.Generated = int64(ts.Generated)
 	t.Acked = int64(ts.Acked)
 	t.Failed = int64(ts.Failed)
+	t.ErrorKinds = ts.ErrorKinds
 	t.DroppedQueue = int64(ts.Dropped)
 	t.DroppedTicks = int64(ts.TicksDropped)
 	t.Unaccounted = t.Generated - t.Acked - t.Failed - t.DroppedQueue
@@ -166,7 +172,7 @@ func (r *run) summary(status string, ended time.Time) *Summary {
 	s.Floor = FloorSummary{
 		Attempts: f.Attempts.Load(), Wins: f.Wins.Load(), Losses: f.Losses.Load(),
 		Busy: f.Busy.Load(), StaleTakeovers: f.StaleTakeovers.Load(), StaleSpeakers: f.StaleSpeakers.Load(),
-		Errors: f.Errors.Load(), TurnsCompleted: r.turnsDone.Load(), Releases: f.Releases.Load(),
+		Errors: f.Errors.Load(), ErrorKinds: f.ErrorKinds.Summary(), TurnsCompleted: r.turnsDone.Load(), Releases: f.Releases.Load(),
 		ReleaseErrors: f.ReleaseErrors.Load(), Heartbeats: f.Heartbeats.Load(), HeartbeatErrors: f.HeartbeatErrs.Load(),
 		Acquire: f.Acquire.Summary(), ClaimWrite: f.ClaimWrite.Summary(),
 		VerifyRead: f.VerifyRead.Summary(), HeartbeatWrite: f.HeartbeatWrite.Summary(),
@@ -243,10 +249,12 @@ func stddev(xs []float64) float64 {
 	return sqrt(v / float64(len(xs)))
 }
 
-// WriteArtifacts writes runs/<run_id>/summary.json under dir and returns the
-// run directory.
+// WriteArtifacts writes <run_id>/<client>/summary.json under dir and returns
+// the client's directory. One directory per client lets several clients of
+// one run (also on one machine) keep their summaries apart, and copying every
+// machine's runs/<run_id>/ into one place gives `audit --run-dir` all of them.
 func WriteArtifacts(dir string, s *Summary) (string, error) {
-	runDir := filepath.Join(dir, s.RunID)
+	runDir := filepath.Join(dir, s.RunID, clientTag(s.ClientID))
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return "", fmt.Errorf("create run dir: %w", err)
 	}

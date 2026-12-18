@@ -11,6 +11,7 @@ import (
 
     "anti-interrupt/internal/agent"
     "anti-interrupt/internal/audit"
+    "anti-interrupt/internal/results"
     "anti-interrupt/internal/schema"
     "anti-interrupt/internal/tui"
 )
@@ -34,6 +35,7 @@ func main() {
 		agent.NewCommand(),		// Client: one-shot & agent
         tui.NewCommand(),		// TUI
         audit.NewCommand(),		// Post-run audit
+        results.NewCommand(),	// Results table of finished runs
     )
 
     if err := root.ExecuteContext(ctx); err != nil {
