@@ -45,6 +45,7 @@ type Scenario struct {
 	Seed          int64  `json:"seed"`
 	ClockOffsetMs int    `json:"clock_offset_ms"`
 	TelemetryCL   string `json:"telemetry_cl"`
+	StartAt       string `json:"start_at,omitempty"` // shared start of a multi-machine run
 }
 
 type Parameters struct {
@@ -136,6 +137,7 @@ func (r *run) summary(status string, ended time.Time) *Summary {
 		Scenario: Scenario{
 			Mode: c.TestMode, Rooms: c.Rooms, UsersPerRoom: c.UserPerRoom, FreqHz: c.Freq,
 			DurationS: c.Duration, Seed: c.Seed, ClockOffsetMs: c.ClockOffset, TelemetryCL: c.TelemetryCl,
+			StartAt: c.StartAt,
 		},
 		Parameters: Parameters{
 			DelayMs: c.DelayMs, BatchFrames: c.BatchFrames, BatchMs: c.BatchMs,
@@ -243,10 +245,12 @@ func stddev(xs []float64) float64 {
 	return sqrt(v / float64(len(xs)))
 }
 
-// WriteArtifacts writes runs/<run_id>/summary.json under dir and returns the
-// run directory.
+// WriteArtifacts writes <run_id>/<client>/summary.json under dir and returns
+// the client's directory. One directory per client lets several clients of
+// one run (also on one machine) keep their summaries apart, and copying every
+// machine's runs/<run_id>/ into one place gives `audit --run-dir` all of them.
 func WriteArtifacts(dir string, s *Summary) (string, error) {
-	runDir := filepath.Join(dir, s.RunID)
+	runDir := filepath.Join(dir, s.RunID, clientTag(s.ClientID))
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return "", fmt.Errorf("create run dir: %w", err)
 	}

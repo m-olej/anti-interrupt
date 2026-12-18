@@ -89,19 +89,51 @@ until its chaos hook exists; `audit` is a separate command (below).
 
 The JSON summary (telemetry generated/acked/dropped, claim wins/losses, latency percentiles, ledger
 and counter totals, the one-winner-per-turn check) goes to stdout and to
-`<data-dir>/<run_id>/summary.json` (`--data-dir ./runs` by default). Room and user ids are prefixed
-with the run id, so every run starts at turn 1. Pass a single `--nodes` contact point: the driver
+`<data-dir>/<run_id>/<client_id>/summary.json` (`--data-dir ./runs` by default). Room ids are
+`<run tag>-room-NNN`, user ids `<run tag>-<client_id>-uRRR-UUU`, so every run starts at turn 1 and
+clients of one run share rooms but never users. Pass a single `--nodes` contact point: the driver
 needs all contact points on the same port and discovers the other nodes itself.
+
+# **Run on several machines**
+
+All clients of one run use the same `--run-id` and `--start-at`, and each its own `--client-id`
+(default: the hostname, so give it explicitly when two clients share a machine). They play
+`--rooms` × `--users-per-room` users each in the **same** rooms, so they contend for the same floor
+across machines. `--start-at` makes every client wait for the same wall-clock instant; keep the
+machines' clocks in sync with NTP (`timedatectl` should say `System clock synchronized: yes`).
+
+```sh
+# once, on any machine (CASS = one Cassandra node reachable from every client, e.g. 10.0.0.5:9042)
+./anti-interrupt migrate --nodes $CASS
+RUN=$(uuidgen)                                           # share it with the other machines
+START=$(date -u -d '+1 minute' +%Y-%m-%dT%H:%M:%SZ)      # same value on every machine
+
+# on machine 1, 2 and 3 (same RUN and START, a different --client-id on each)
+./anti-interrupt agent --nodes $CASS --run-id $RUN --start-at $START --client-id lab-01 \
+    --rooms 4 --users-per-room 10 --freq 100 --duration 60 --mode races
+
+# afterwards: copy every machine's runs/$RUN/ into one runs/$RUN/ (one lab-NN/ directory each)
+scp -r lab-02:anti-interrupt/runs/$RUN/lab-02 runs/$RUN/
+scp -r lab-03:anti-interrupt/runs/$RUN/lab-03 runs/$RUN/
+./anti-interrupt audit --nodes $CASS --run-dir runs/$RUN
+```
+
+A client refuses a `--start-at` that is more than a second in the past. Each client's
+`multi_winner_turns` only sees its own users; the audit checks one winner per turn across all
+clients. In `fairness` mode every client has its own moderator per room.
 
 # **Audit a run**
 
 ```sh
-./anti-interrupt audit --nodes 127.0.0.1:9042 --summary runs/<run_id>/summary.json
+./anti-interrupt audit --nodes 127.0.0.1:9042 --run-dir runs/<run_id>
+# or: --summary runs/<run_id>/<client_id>/summary.json, repeated once per client
 ```
 
-Scans the whole `audio_telemetry` ring with deduplication and compares the run's rooms with the
-summary (A6), checks one winner per turn in `floor_claims` (A2), compares `room_call_counters`
-with `completed_speech_turns` (A5) and, when `room_active_state*` rows exist, checks torn rows
-(A4). The JSON report goes to stdout and next to the summary as `audit.json`; a non-zero exit
-means an oracle failed. Expired telemetry leaves tombstones that make scan pages slow; raise
-`--page-timeout` if a scan stops as `cancelled`.
+Merges the summaries of every client of the run (same run id and frequency, distinct client ids;
+frames, acks and ledger rows are summed), then scans the whole `audio_telemetry` ring with
+deduplication and compares the run's rooms with the merged totals (A6), checks one winner per turn
+in `floor_claims` (A2), compares `room_call_counters` with `completed_speech_turns` (A5) and, when
+`room_active_state*` rows exist, checks torn rows (A4). The JSON report goes to stdout and to
+`audit.json` in the run directory (next to the summary when a single `--summary` is given); a
+non-zero exit means an oracle failed. Expired telemetry leaves tombstones that make scan pages
+slow; raise `--page-timeout` if a scan stops as `cancelled`.

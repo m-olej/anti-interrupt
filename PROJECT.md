@@ -792,8 +792,9 @@ approximate.
 ```
 runs/<run_id>/
   manifest.json        # scenario, commit, environment, clock offsets
+  <client_id>/summary.json  # one per client: p50/p95/p99, counters, errors (implemented)
+  audit.json           # merged audit of all clients (implemented)
   client-<id>.ndjson   # raw samples/histograms
-  summary.json         # p50/p95/p99, counters, errors
   profiles/            # pprof CPU/heap/trace (optional)
   cassandra/           # nodetool outputs, partition sizes, histograms
   report.md            # per-assumption evidence and interpretation
@@ -830,18 +831,18 @@ target; this table is what exists.
 |---|---|
 | `cmd/anti-interrupt/main.go` | One `signal.NotifyContext` root; registers `migrate`, `agent`, `audit`, `tui` |
 | `migrate` (`internal/schema`, `cql/`) | Bootstrap + embedded migrations 001–008 (incl. heartbeats, profiles, lookup, `room_active_state`/`_naive`); errors propagate; `--clean` drops every migrated table and re-applies |
-| `agent` one-shot (`internal/agent`, `internal/runtime`) | Participant runtime for all rooms/users of one process; modes `random`, `races`, `fairness`, `skew`, `collision`, `scale`, `failure`; JSON summary to stdout and `runs/<run_id>/summary.json` |
+| `agent` one-shot (`internal/agent`, `internal/runtime`) | Participant runtime for all rooms/users of one process; modes `random`, `races`, `fairness`, `skew`, `collision`, `scale`, `failure`; JSON summary to stdout and `runs/<run_id>/<client_id>/summary.json` |
 | `agent --host` | HTTP server with a placeholder handler only; descoped (D13) |
 | A1 telemetry (`internal/telemetry`) | Minute buckets, `USING TTL 600`, batching, drop counters, latency histograms |
 | A2/A3 floor (`internal/arbiter`, `internal/cassandra`) | Write-wait-read at QUORUM without LWT, `turn_seq`, `RELEASED` instead of DELETE, heartbeats with TTL, client-side clock offset |
 | A4 torn rows | Tables migrated and checked by `audit`; **no writer yet** |
 | A5 counters vs ledger (`internal/accounting`) | Idempotent ledger with retry, counters at ONE without retry, drift check in `audit`; **`timeout` mode rejected** (no chaos hook yet) |
 | A6 lookup + audit (`internal/auditor`, `audit`) | Token-range scan with dedupe, one-winner-per-turn and drift oracles; **nobody writes `active_room_by_user` or `speaker_profiles` yet** |
-| Multi-machine runs | **Clients sharing a `--run-id` generate the same user ids; `audit` takes one summary** |
+| Multi-machine runs | Shared `--run-id` + `--start-at`; user ids carry the `--client-id`, rooms depend on the run only; `audit --run-dir` / repeated `--summary` merges every client |
 | `tui`, observer, `report`, orchestrator, `bench_*` tables | Not implemented; descoped (D13) |
 | Tests | Unit tests on `memstore`/fakes for arbiter, accounting, auditor, runtime, telemetry, config, metrics, schema; Cassandra integration tests behind the `integration` build tag |
 
-**Open gaps for the lab:** multi-machine runs with a shared run id, A4 writer, A5 timeout injection,
+**Open gaps for the lab:** A4 writer, A5 timeout injection,
 A6 lookup/profile writers and the `ALLOW FILTERING` demo, fault-injection runs, the stress matrix
 and the report.
 
